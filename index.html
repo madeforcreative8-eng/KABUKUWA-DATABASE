@@ -1620,6 +1620,10 @@ dialog.dual-matchup-dialog {
 <style id="checker-header-clarity">
 /* Keep the checker header opaque and isolate it from the iOS root scroll-edge effect. */
 .main-area .topbar { background:#fff; -webkit-backdrop-filter:none; backdrop-filter:none; filter:none; }
+/* Match the database's pinned header while preserving its existing dimensions. */
+@media screen and (max-width:760px) {
+  .main-area > .topbar { position:sticky; top:0; z-index:12; }
+}
 @media (display-mode:standalone) and (max-width:760px) {
   #app.shell { box-sizing:border-box; height:100dvh; min-height:0; overflow-y:auto; overflow-x:hidden; }
 }
