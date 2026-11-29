@@ -1617,6 +1617,13 @@ dialog.dual-matchup-dialog {
 }
 @media(max-width:760px){.main-area .topbar{padding-left:16px;padding-right:16px}.main-area .topbar .topbar-actions{display:flex;align-items:center;gap:5px;flex:0 0 auto;margin:0;align-self:center;}}
 </style>
+<style id="checker-header-clarity">
+/* Keep the checker header opaque and isolate it from the iOS root scroll-edge effect. */
+.main-area .topbar { background:#fff; -webkit-backdrop-filter:none; backdrop-filter:none; filter:none; }
+@media (display-mode:standalone) and (max-width:760px) {
+  #app.shell { box-sizing:border-box; height:100dvh; min-height:0; overflow-y:auto; overflow-x:hidden; }
+}
+</style>
 </head>
 <body>
   <a class="skip-link" href="#main">メインへ移動</a>
@@ -3440,7 +3447,7 @@ dialog.dual-matchup-dialog {
   async function handleAction(button){
     if(externalSaving||individualDeleting||trainerSaving)return;
     const a=button.dataset.action,id=button.dataset.id;
-    if(a==='view'){ui.menu=false;ui.view=button.dataset.view;location.hash=ui.view;render();window.scrollTo({top:0,behavior:'instant'});}
+    if(a==='view'){ui.menu=false;ui.view=button.dataset.view;location.hash=ui.view;render();window.scrollTo({top:0,behavior:'instant'});if(window.matchMedia('(display-mode:standalone) and (max-width:760px)').matches)$('app').scrollTop=0;}
     else if(a==='new-match')showMatch(null,button.dataset.winner||'');
     else if(a==='edit-match')showMatch(id);
     else if(a==='delete-match')showDelete(id);
