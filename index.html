@@ -902,6 +902,11 @@ dialog { overflow-x:hidden; }
   margin-top:2px; font-size:.75rem; line-height:1.5;
 }
 .compact-selection-picker .picker-tools { padding:5px 13px 4px; }
+.compact-selection-picker .picker-tools .picker-add-external {
+  min-height:32px; margin-bottom:4px; padding:4px 8px;
+  font-size:.8125rem; line-height:1.4; gap:6px;
+}
+.compact-selection-picker .picker-add-external>.icon { width:16px; height:16px; }
 .compact-selection-picker .history-picker-tabs {
   gap:3px; margin-bottom:4px; padding:2px;
 }
@@ -3024,11 +3029,11 @@ dialog.dual-matchup-dialog {
   }
   function renderPickerView(){
     if(!picker||!$('individual-picker'))return;
-    if(picker.mode==='external'){renderExternalForm();return;}
+    if(picker.mode==='external'){$('individual-picker').classList.remove('history-selection-picker','compact-selection-picker');renderExternalForm();return;}
     const species=[...new Set(state.records.map(r=>r.species))].sort((a,b)=>a.localeCompare(b,'ja'));
     if(picker.species&&!species.includes(picker.species))picker.species='';
     const historyPicker=picker.target==='filter-individual',grouped=historyPicker&&picker.historyTab!=='individual';
-    const compactPicker=historyPicker||['matrix-row','pair-a','pair-b'].includes(picker.target);
+    const compactPicker=historyPicker||['matrix-row','pair-a','pair-b','match-winner','match-loser'].includes(picker.target);
     $('individual-picker').classList.toggle('history-selection-picker',historyPicker);
     $('individual-picker').classList.toggle('compact-selection-picker',compactPicker);
     const tabs=historyPicker?`<div class="history-picker-tabs" role="tablist" aria-label="履歴の対象を選ぶ方法">${[['individual','個体ごと'],['species','種類ごと'],['status','状態ごと']].map(([mode,title])=>`<button id="history-picker-tab-${mode}" type="button" role="tab" aria-selected="${picker.historyTab===mode}" aria-controls="picker-results" tabindex="${picker.historyTab===mode?'0':'-1'}" data-action="history-picker-tab" data-mode="${mode}">${title}</button>`).join('')}</div>`:'';
