@@ -1650,6 +1650,40 @@ dialog.dual-matchup-dialog {
 .profile-metrics>.profile-outcome-trigger{appearance:none;background:none;border:0;border-radius:0;padding:0;color:inherit;text-align:center;min-width:0;font:inherit;cursor:pointer;}
 .profile-metrics>*+*{border-left:1px solid #e2ead8!important;}
 .profile-outcome-trigger:focus-visible{outline:2px solid #789b58;outline-offset:-2px;}
+
+.profile-outcome-list .opponent-row {
+  grid-template-columns:minmax(0,1fr) max-content max-content;
+  column-gap:6px;
+}
+.profile-outcome-list .opponent-row>.person { grid-area:1 / 1; }
+.profile-outcome-list .outcome-methods {
+  grid-area:1 / 2;
+  display:grid;
+  grid-template-columns:1fr;
+  gap:2px;
+  min-width:8em;
+  font-size:.6875rem;
+}
+.profile-outcome-list .method-pill {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  padding:1px 4px;
+  gap:4px;
+  font-size:inherit;
+  line-height:1.2;
+  white-space:nowrap;
+}
+.profile-outcome-list .method-pill>b {
+  min-width:3ch;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+}
+.profile-outcome-list .opponent-row>.opponent-result {
+  grid-area:1 / 3;
+  align-self:center;
+  white-space:nowrap;
+}
 </style>
 </head>
 <body>
@@ -3336,12 +3370,30 @@ dialog.dual-matchup-dialog {
     openDialog(`${dialogHeader('個体の戦績','勝敗・勝ち方・相手別の記録')}<div class="dialog-body"><div class="profile-top">${avatar(r,'xlarge')}<div><h3 class="profile-name">${esc(label(r))}</h3><p class="profile-species">${esc(r.species)}</p>${r.external?`<p class="external-owner">戦績チェッカー専用</p>`:''}<div class="profile-attributes"><span>${esc(fullSize(r))}</span>${statusBadge(r)}<span>強さ ${r.strength??'—'} / 10</span></div></div></div><button type="button" class="btn full profile-matchup-link" data-action="view-matchup" data-id="${esc(id)}" aria-label="${esc(label(r)+'の1個体から見る相性表を開く')}">${icon('grid')}この個体の相性表を見る</button><div class="profile-metrics"><button type="button" class="profile-outcome-trigger" data-action="profile-outcome" data-id="${esc(id)}" data-outcome="wins" aria-label="勝ちの相手別内訳を見る"><strong>${s.wins}</strong><span>勝ち</span></button><button type="button" class="profile-outcome-trigger" data-action="profile-outcome" data-id="${esc(id)}" data-outcome="losses" aria-label="負けの相手別内訳を見る"><strong style="color:#b17c69">${s.losses}</strong><span>負け</span></button><div><strong>${s.winRate===null?'—':Math.round(s.winRate)+'%'}</strong><span>勝率 · ${s.total}試合</span></div></div>${renderOutcomeBreakdowns(id,matches,'all')}<details class="profile-disclosure"><summary>相手別の戦績</summary><div class="profile-disclosure-content">${opponents.size?`<div class="opponent-list">${[...opponents].map(([oid,o])=>{const tone=!o.wins&&!o.losses?'unplayed':o.losses===0?'positive':o.wins===0?'negative':o.wins>o.losses?'winning':o.wins<o.losses?'losing':'tied';return `<div class="opponent-row ${tone}">${person(recordMap.get(oid))}<span class="opponent-result">${o.wins}勝 ${o.losses}敗</span><button class="btn ghost small" data-action="pair" data-a="${esc(id)}" data-b="${esc(oid)}">詳細</button></div>`;}).join('')}</div>`:'<div class="no-records">対戦記録はまだありません。</div>'}</div></details><details class="profile-disclosure profile-history-disclosure"><summary>対戦履歴 ${historySortButton('profile-history',ui.profileHistoryOrder,id)}</summary><div id="profile-match-history" class="profile-disclosure-content">${matches.length?renderPersonalHistory(matches,id,ui.profileHistoryOrder):'<p class="small-empty">この個体の最初の対戦を記録しましょう。</p>'}</div></details>${r.notes||r.notes2?`<details class="profile-notes"><summary>${r.external?'個体のメモを見る':'元アプリの備考を見る'}</summary><p style="margin-top:10px">${esc([r.notes,r.notes2].filter(Boolean).join('\n\n'))}</p></details>`:''}${r.external?`<button class="btn small external-edit-button" type="button" data-action="edit-external-record" data-id="${esc(r.id)}">${icon('edit')}外部個体の情報を編集</button>`:''}<button class="btn small individual-delete-button" type="button" data-action="delete-individual" data-id="${esc(r.id)}">${icon('trash')}この個体を削除</button><p class="muted" style="font-size:.6875rem;margin-top:16px;overflow-wrap:anywhere">個体ID: ${esc(r.id)}</p></div><div class="dialog-footer"><button class="btn" data-action="close-dialog">閉じる</button><button class="btn primary" data-action="new-match" data-winner="${esc(id)}">${icon('plus')}この個体の対戦を記録</button></div>`,'wide-dialog');
   }
   function showProfileOutcome(id,outcome){
-    const r=recordMap.get(id);if(!r)return;
-    const win=outcome==='wins', counts=new Map(), dialog=$('active-dialog');
+    const record=recordMap.get(id);
+    if(!record)return;
+    const win=outcome==='wins', dialog=$('active-dialog');
     const saved={id,scrollTop:dialog.scrollTop,openSections:[...dialog.querySelectorAll('details')].map(section=>section.open),returnFocus:dialogReturnFocus};
-    for(const m of byRecord.get(id)||[]){if((win?m.winnerId:m.loserId)!==id)continue;const oid=win?m.loserId:m.winnerId;counts.set(oid,(counts.get(oid)||0)+1);}
-    const rows=[...counts].sort((a,b)=>b[1]-a[1]);
-    openDialog(`${dialogHeader(win?'勝った相手':'負けた相手',esc(label(r))+' · '+rows.length+'個体 · '+rows.reduce((n,x)=>n+x[1],0)+'試合')}<div class="dialog-body"><div class="opponent-list">${rows.length?rows.map(([oid,count])=>`<div class="opponent-row ${win?'positive':'negative'}">${person(recordMap.get(oid))}<span class="opponent-result" style="color:${win?'#577c3d':'#a65c49'}">${count}${win?'勝':'敗'}</span></div>`).join(''):'<p class="small-empty">該当する対戦はありません。</p>'}</div></div><div class="dialog-footer"><button class="btn" data-action="close-dialog">戻る</button></div>`,'wide-dialog');
+    const opponents=new Map();
+    let total=0;
+    for(const match of byRecord.get(id)||[]){
+      if((win?match.winnerId:match.loserId)!==id)continue;
+      const opponentId=win?match.loserId:match.winnerId;
+      if(!opponents.has(opponentId))opponents.set(opponentId,{count:0,methods:new Map()});
+      const opponent=opponents.get(opponentId);
+      opponent.methods.set(match.method,(opponent.methods.get(match.method)||0)+1);
+      opponent.count++;
+      total++;
+    }
+    const rows=[...opponents].sort((a,b)=>b[1].count-a[1].count);
+    const items=rows.map(([opponentId,{count,methods}])=>{
+      const breakdown=C.METHODS.map((method,index)=>{
+        const displayName=method==='持ち上げ5カウント'?'持ち上げ5秒':method;
+        return `<span class="method-pill method-${index}"><span>${esc(displayName)}</span><b>×${nf(methods.get(method)??0)}</b></span>`;
+      }).join('');
+      return `<div class="opponent-row ${win?'positive':'negative'}">${person(recordMap.get(opponentId))}<span class="outcome-methods" role="group" aria-label="${win?'勝ち方':'負け方'}の内訳">${breakdown}</span><span class="opponent-result" style="color:${win?'#577c3d':'#a65c49'}">${nf(count)}${win?'勝':'敗'}</span></div>`;
+    }).join('');
+    openDialog(`${dialogHeader(win?'勝った相手':'負けた相手',esc(label(record))+' · '+rows.length+'個体 · '+total+'試合')}<div class="dialog-body"><div class="opponent-list profile-outcome-list">${items||'<p class="small-empty">該当する対戦はありません。</p>'}</div></div><div class="dialog-footer"><button class="btn" data-action="close-dialog">戻る</button></div>`,'wide-dialog');
     setDialogBack(()=>returnToProfile(saved),'個体の戦績に戻る');
   }
   function renderPersonalHistory(matches,id,order='newest'){return ordered(matches,order).slice(0,100).map(m=>{const win=m.winnerId===id,opponent=recordMap.get(win?m.loserId:m.winnerId);return `<div class="profile-record-row ${resultFrameClass(win?'winner':'loser')}" aria-label="${win?'勝利':'敗北'}"><div class="record-info"><strong>${esc(label(opponent))}</strong> ${win?'に勝利':'が勝利'}<small>${displayDay(m.date)}${m.notes?' · '+esc(m.notes):''}</small></div>${methodPill(m.method)}<button class="icon-button" data-action="edit-match" data-id="${esc(m.id)}" aria-label="${esc(displayDay(m.date)+'の戦績を編集')}">${icon('edit')}</button></div>`;}).join('')+(matches.length>100?`<p class="small-empty">${orderLabel(order)}に100試合を表示。全件は戦績一覧から個体を絞り込んで確認できます。</p>`:'');}
