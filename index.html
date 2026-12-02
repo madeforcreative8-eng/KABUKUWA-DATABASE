@@ -1652,12 +1652,33 @@ dialog.dual-matchup-dialog {
 .profile-outcome-trigger:focus-visible{outline:2px solid #789b58;outline-offset:-2px;}
 
 .profile-outcome-list .opponent-row {
-  grid-template-columns:minmax(0,1fr) max-content max-content;
-  column-gap:6px;
+  grid-template-columns:minmax(0,1fr) minmax(max-content,1fr);
+  gap:0;
+  padding:0;
+  width:100%;
+  appearance:none;
+  text-align:left;
+  color:inherit;
 }
-.profile-outcome-list .opponent-row>.person { grid-area:1 / 1; }
-.profile-outcome-list .outcome-methods {
+.profile-outcome-list .opponent-row>.person {
+  grid-area:1 / 1;
+  align-self:stretch;
+  padding:7px 0 7px 9px;
+}
+.profile-outcome-list .outcome-summary {
   grid-area:1 / 2;
+  align-self:stretch;
+  display:flex;
+  justify-content:flex-end;
+  align-items:center;
+  gap:6px;
+  padding:7px 9px 7px 3px;
+}
+.profile-outcome-list .outcome-pair:focus-visible {
+  outline:2px solid currentColor;
+  outline-offset:-2px;
+}
+.profile-outcome-list .outcome-methods {
   display:grid;
   grid-template-columns:1fr;
   gap:2px;
@@ -1679,9 +1700,7 @@ dialog.dual-matchup-dialog {
   text-align:right;
   font-variant-numeric:tabular-nums;
 }
-.profile-outcome-list .opponent-row>.opponent-result {
-  grid-area:1 / 3;
-  align-self:center;
+.profile-outcome-list .outcome-summary>.opponent-result {
   white-space:nowrap;
 }
 </style>
@@ -2619,10 +2638,13 @@ dialog.dual-matchup-dialog {
   const methodPill = (method,count) => {const i=C.METHODS.indexOf(method); return `<span class="method-pill method-${i}">${icon(methodIcons[i])}${esc(method)}${count == null ? '' : ` <b>${nf(count)}</b>`}</span>`;};
   function externalLabel(r){const name=String(r?.trainerName||'').trim();return name?`外部「${name.endsWith('さん')?name:name+'さん'}の個体」`:'外部トレーナーの個体';}
   function avatar(r, extra='') {if(r?.external){const text=esc(externalLabel(r));return `<span class="avatar external-avatar ${extra}" role="img" aria-label="${text}" title="${text}"><span class="external-avatar-label">${text}</span></span>`;}return `<span class="avatar ${extra}">${r?.photo ? `<img src="${esc(r.photo)}" alt="${esc(label(r))}" loading="lazy">` : icon('beetle')}</span>`;}
+  function personContent(r,details=true) {
+    return `${avatar(r)}<span><span class="person-name">${esc(label(r))}</span>${details?`<span class="person-detail" style="display:block">${esc(fullSize(r))}</span>`:''}</span>`;
+  }
   function person(r, clickable=true, details=true, action='profile') {
     const tag=clickable?'button':'div';
     const linkLabel=action==='view-matchup'?`aria-label="${esc(label(r)+'の相性表を見る')}" title="この個体の相性表を見る"`:'';
-    return `<${tag} class="person ${clickable?'person-click':''}" ${clickable?`type="button" data-action="${esc(action)}" data-id="${esc(r?.id)}" ${linkLabel}`:''}>${avatar(r)}<span><span class="person-name">${esc(label(r))}</span>${details?`<span class="person-detail" style="display:block">${esc(fullSize(r))}</span>`:''}</span></${tag}>`;
+    return `<${tag} class="person ${clickable?'person-click':''}" ${clickable?`type="button" data-action="${esc(action)}" data-id="${esc(r?.id)}" ${linkLabel}`:''}>${personContent(r,details)}</${tag}>`;
   }
   function statusBadge(r) {const statusClass=r.status==='旅立ち'?'status-departed':r.status==='引退'?'status-retired':r.status==='休養中'?'status-resting':'status-active';return `<span class="badge status-badge ${statusClass}">${esc(r.status)}</span>`;}
   const ui={view:['database','records','matrix','individuals'].includes(location.hash.slice(1))?location.hash.slice(1):'records',menu:false,search:'',individual:'',historyMode:'all',historySpecies:'',historyStatus:'',method:'',result:'all',period:'all',page:1,historyOrder:'newest',profileHistoryOrder:'newest',rosterSearch:'',rosterSpecies:'',rosterStatus:'',rosterSort:'strength',rosterOrder:'desc',matrixRow:'',matrixSpecies:'',matrixStatus:'',matrixSort:'strength',matrixOrder:'desc',pairA:'',pairB:'',analysisId:'',rankingSort:'wins',rankingOrder:'desc',rankingPeriod:'all',rankingSpecies:'',rankingStatus:''};
@@ -3369,11 +3391,14 @@ dialog.dual-matchup-dialog {
     for(const m of matches){const oid=m.winnerId===id?m.loserId:m.winnerId;if(!opponents.has(oid))opponents.set(oid,{wins:0,losses:0,methods:Object.fromEntries(C.METHODS.map(x=>[x,0]))});const o=opponents.get(oid);if(m.winnerId===id){o.wins++;o.methods[m.method]++;}else o.losses++;}
     openDialog(`${dialogHeader('個体の戦績','勝敗・勝ち方・相手別の記録')}<div class="dialog-body"><div class="profile-top">${avatar(r,'xlarge')}<div><h3 class="profile-name">${esc(label(r))}</h3><p class="profile-species">${esc(r.species)}</p>${r.external?`<p class="external-owner">戦績チェッカー専用</p>`:''}<div class="profile-attributes"><span>${esc(fullSize(r))}</span>${statusBadge(r)}<span>強さ ${r.strength??'—'} / 10</span></div></div></div><button type="button" class="btn full profile-matchup-link" data-action="view-matchup" data-id="${esc(id)}" aria-label="${esc(label(r)+'の1個体から見る相性表を開く')}">${icon('grid')}この個体の相性表を見る</button><div class="profile-metrics"><button type="button" class="profile-outcome-trigger" data-action="profile-outcome" data-id="${esc(id)}" data-outcome="wins" aria-label="勝ちの相手別内訳を見る"><strong>${s.wins}</strong><span>勝ち</span></button><button type="button" class="profile-outcome-trigger" data-action="profile-outcome" data-id="${esc(id)}" data-outcome="losses" aria-label="負けの相手別内訳を見る"><strong style="color:#b17c69">${s.losses}</strong><span>負け</span></button><div><strong>${s.winRate===null?'—':Math.round(s.winRate)+'%'}</strong><span>勝率 · ${s.total}試合</span></div></div>${renderOutcomeBreakdowns(id,matches,'all')}<details class="profile-disclosure"><summary>相手別の戦績</summary><div class="profile-disclosure-content">${opponents.size?`<div class="opponent-list">${[...opponents].map(([oid,o])=>{const tone=!o.wins&&!o.losses?'unplayed':o.losses===0?'positive':o.wins===0?'negative':o.wins>o.losses?'winning':o.wins<o.losses?'losing':'tied';return `<div class="opponent-row ${tone}">${person(recordMap.get(oid))}<span class="opponent-result">${o.wins}勝 ${o.losses}敗</span><button class="btn ghost small" data-action="pair" data-a="${esc(id)}" data-b="${esc(oid)}">詳細</button></div>`;}).join('')}</div>`:'<div class="no-records">対戦記録はまだありません。</div>'}</div></details><details class="profile-disclosure profile-history-disclosure"><summary>対戦履歴 ${historySortButton('profile-history',ui.profileHistoryOrder,id)}</summary><div id="profile-match-history" class="profile-disclosure-content">${matches.length?renderPersonalHistory(matches,id,ui.profileHistoryOrder):'<p class="small-empty">この個体の最初の対戦を記録しましょう。</p>'}</div></details>${r.notes||r.notes2?`<details class="profile-notes"><summary>${r.external?'個体のメモを見る':'元アプリの備考を見る'}</summary><p style="margin-top:10px">${esc([r.notes,r.notes2].filter(Boolean).join('\n\n'))}</p></details>`:''}${r.external?`<button class="btn small external-edit-button" type="button" data-action="edit-external-record" data-id="${esc(r.id)}">${icon('edit')}外部個体の情報を編集</button>`:''}<button class="btn small individual-delete-button" type="button" data-action="delete-individual" data-id="${esc(r.id)}">${icon('trash')}この個体を削除</button><p class="muted" style="font-size:.6875rem;margin-top:16px;overflow-wrap:anywhere">個体ID: ${esc(r.id)}</p></div><div class="dialog-footer"><button class="btn" data-action="close-dialog">閉じる</button><button class="btn primary" data-action="new-match" data-winner="${esc(id)}">${icon('plus')}この個体の対戦を記録</button></div>`,'wide-dialog');
   }
-  function showProfileOutcome(id,outcome){
+  function showProfileOutcome(id,outcome,backToProfile=null){
     const record=recordMap.get(id);
     if(!record)return;
     const win=outcome==='wins', dialog=$('active-dialog');
-    const saved={id,scrollTop:dialog.scrollTop,openSections:[...dialog.querySelectorAll('details')].map(section=>section.open),returnFocus:dialogReturnFocus};
+    if(!backToProfile){
+      const saved={id,scrollTop:dialog.scrollTop,openSections:[...dialog.querySelectorAll('details')].map(section=>section.open),returnFocus:dialogReturnFocus};
+      backToProfile=()=>returnToProfile(saved);
+    }
     const opponents=new Map();
     let total=0;
     for(const match of byRecord.get(id)||[]){
@@ -3391,10 +3416,12 @@ dialog.dual-matchup-dialog {
         const displayName=method==='持ち上げ5カウント'?'持ち上げ5秒':method;
         return `<span class="method-pill method-${index}"><span>${esc(displayName)}</span><b>×${nf(methods.get(method)??0)}</b></span>`;
       }).join('');
-      return `<div class="opponent-row ${win?'positive':'negative'}">${person(recordMap.get(opponentId))}<span class="outcome-methods" role="group" aria-label="${win?'勝ち方':'負け方'}の内訳">${breakdown}</span><span class="opponent-result" style="color:${win?'#577c3d':'#a65c49'}">${nf(count)}${win?'勝':'敗'}</span></div>`;
+      const opponent=recordMap.get(opponentId);
+      return `<button type="button" class="opponent-row outcome-pair ${win?'positive':'negative'}" data-action="pair" data-a="${esc(id)}" data-b="${esc(opponentId)}" data-outcome="${win?'wins':'losses'}"><span class="person">${personContent(opponent)}</span><span class="outcome-summary"><span class="sr-only">${esc(label(record))}と${esc(label(opponent))}の直接対決の戦績を見る。${win?'勝ち方':'負け方'}の内訳。</span><span class="outcome-methods">${breakdown}</span><span class="opponent-result" style="color:${win?'#577c3d':'#a65c49'}">${nf(count)}${win?'勝':'敗'}</span></span></button>`;
     }).join('');
-    openDialog(`${dialogHeader(win?'勝った相手':'負けた相手',esc(label(record))+' · '+rows.length+'個体 · '+total+'試合')}<div class="dialog-body"><div class="opponent-list profile-outcome-list">${items||'<p class="small-empty">該当する対戦はありません。</p>'}</div></div><div class="dialog-footer"><button class="btn" data-action="close-dialog">戻る</button></div>`,'wide-dialog');
-    setDialogBack(()=>returnToProfile(saved),'個体の戦績に戻る');
+    const listDialog=openDialog(`${dialogHeader(win?'勝った相手':'負けた相手',esc(label(record))+' · '+rows.length+'個体 · '+total+'試合')}<div class="dialog-body"><div class="opponent-list profile-outcome-list">${items||'<p class="small-empty">該当する対戦はありません。</p>'}</div></div><div class="dialog-footer"><button class="btn" data-action="close-dialog">戻る</button></div>`,'wide-dialog');
+    setDialogBack(backToProfile,'個体の戦績に戻る');
+    return listDialog;
   }
   function renderPersonalHistory(matches,id,order='newest'){return ordered(matches,order).slice(0,100).map(m=>{const win=m.winnerId===id,opponent=recordMap.get(win?m.loserId:m.winnerId);return `<div class="profile-record-row ${resultFrameClass(win?'winner':'loser')}" aria-label="${win?'勝利':'敗北'}"><div class="record-info"><strong>${esc(label(opponent))}</strong> ${win?'に勝利':'が勝利'}<small>${displayDay(m.date)}${m.notes?' · '+esc(m.notes):''}</small></div>${methodPill(m.method)}<button class="icon-button" data-action="edit-match" data-id="${esc(m.id)}" aria-label="${esc(displayDay(m.date)+'の戦績を編集')}">${icon('edit')}</button></div>`;}).join('')+(matches.length>100?`<p class="small-empty">${orderLabel(order)}に100試合を表示。全件は戦績一覧から個体を絞り込んで確認できます。</p>`:'');}
   // Return from a profile's opponent detail without losing its disclosure or scroll state.
@@ -3436,18 +3463,36 @@ dialog.dual-matchup-dialog {
     $('matrix-row-trigger')?.focus({preventScroll:true});
     document.querySelector('.matchup-panel')?.scrollIntoView({behavior:'auto',block:'start'});
   }
-  function showPair(aId,bId,profileReturn=null,dualReturn=null){
+  function pairReturnTarget(button){
+    const {a,b,outcome}=button.dataset;
+    if(outcome==='wins'||outcome==='losses'){
+      const listScroll=$('active-dialog').scrollTop;
+      const backToProfile=dialogBackAction;
+      const restoreFocus=button.matches(':focus-visible');
+      return {
+        label:(outcome==='wins'?'勝った相手':'負けた相手')+'の一覧に戻る',
+        back:()=>{
+          const dialog=showProfileOutcome(a,outcome,backToProfile);
+          if(!dialog)return;
+          if(restoreFocus){
+            const buttons=dialog.querySelectorAll('.outcome-pair');
+            [...buttons].find(item=>item.dataset.b===b)?.focus({preventScroll:true});
+          }
+          dialog.scrollTop=listScroll;
+        }
+      };
+    }
+    const dual=captureDualMatchupReturn(button);
+    if(dual)return {label:'2個体での相性表に戻る',back:()=>returnToDualMatchup(dual)};
+    const profile=captureProfileReturn(button);
+    if(profile)return {label:'個体の戦績に戻る',back:()=>returnToProfile(profile)};
+    return null;
+  }
+  function showPair(aId,bId,returnTarget){
     if(!aId||!bId||aId===bId||!recordMap.has(aId)||!recordMap.has(bId)){toast('比較する2個体を選択してください。');return;}
     ui.pairA=aId;ui.pairB=bId;const a=recordMap.get(aId),b=recordMap.get(bId),matches=ordered(pairMatches(aId,bId)),winsA=matches.filter(m=>m.winnerId===aId).length;
-    openDialog(`${dialogHeader('直接対決の戦績','勝敗と、それぞれの勝ち方を確認できます。')}<div class="dialog-body"><div class="pair-dialog-summary">${person(a,true,true,'view-matchup')}<div><div class="pair-numbers">${winsA}<span class="divider">:</span>${matches.length-winsA}</div><span class="pair-meta">${matches.length}試合の勝数</span></div>${person(b,true,true,'view-matchup')}</div>${matches.length?`${renderPairWins(a,b,matches)}<section class="profile-section"><h3>${esc(label(a))}から見た対戦履歴</h3>${renderPersonalHistory(matches,aId)}</section>`:'<div class="no-records">この2個体の対戦は、まだ記録されていません。</div>'}</div><div class="dialog-footer"><button class="btn" data-action="close-dialog" ${dualReturn?'aria-label="2個体での相性表に戻る"':profileReturn?'aria-label="個体の戦績に戻る"':''}>${profileReturn||dualReturn?'戻る':'閉じる'}</button><button class="btn primary" data-action="new-pair-match" data-a="${esc(aId)}" data-b="${esc(bId)}">${icon('plus')}この対戦を記録</button></div>`,'wide-dialog');
-    if(dualReturn){
-      setDialogBack(()=>returnToDualMatchup(dualReturn),'2個体での相性表に戻る');
-    }else if(profileReturn){
-      dialogBackAction=()=>returnToProfile(profileReturn);
-      const closeButton=$('active-dialog')?.querySelector('.dialog-header [data-action="close-dialog"]');
-      closeButton?.setAttribute('aria-label','個体の戦績に戻る');
-      closeButton?.setAttribute('title','個体の戦績に戻る');
-    }
+    openDialog(`${dialogHeader('直接対決の戦績','勝敗と、それぞれの勝ち方を確認できます。')}<div class="dialog-body"><div class="pair-dialog-summary">${person(a,true,true,'view-matchup')}<div><div class="pair-numbers">${winsA}<span class="divider">:</span>${matches.length-winsA}</div><span class="pair-meta">${matches.length}試合の勝数</span></div>${person(b,true,true,'view-matchup')}</div>${matches.length?`${renderPairWins(a,b,matches)}<section class="profile-section"><h3>${esc(label(a))}から見た対戦履歴</h3>${renderPersonalHistory(matches,aId)}</section>`:'<div class="no-records">この2個体の対戦は、まだ記録されていません。</div>'}</div><div class="dialog-footer"><button class="btn" data-action="close-dialog" ${returnTarget?`aria-label="${esc(returnTarget.label)}"`:''}>${returnTarget?'戻る':'閉じる'}</button><button class="btn primary" data-action="new-pair-match" data-a="${esc(aId)}" data-b="${esc(bId)}">${icon('plus')}この対戦を記録</button></div>`,'wide-dialog');
+    if(returnTarget)setDialogBack(returnTarget.back,returnTarget.label);
   }
   function renderPairWins(a,b,matches){return [a,b].map(r=>`<section class="profile-section"><h3>${esc(label(r))} の勝ち方</h3><div class="profile-breakdown">${C.METHODS.map(method=>methodPill(method,matches.filter(m=>m.winnerId===r.id&&m.method===method).length)).join('')}</div></section>`).join('');}
   function showHelp(){
@@ -3565,7 +3610,7 @@ dialog.dual-matchup-dialog {
     else if(a==='profile')showProfile(id);
     else if(a==='profile-outcome')showProfileOutcome(id,button.dataset.outcome);
     else if(a==='view-matchup')showIndividualMatrix(id);
-    else if(a==='pair')showPair(button.dataset.a,button.dataset.b,captureProfileReturn(button),captureDualMatchupReturn(button));
+    else if(a==='pair')showPair(button.dataset.a,button.dataset.b,pairReturnTarget(button));
     else if(a==='dual-matchup')showDualMatchup(button.dataset.a,button.dataset.b);
     else if(a==='reset-dual-matchup-filters')resetDualMatchupFilters();
     else if(a==='swap-contenders'){const w=$('match-winner').value;$('match-winner').value=$('match-loser').value;$('match-loser').value=w;updateMatchPreview();}
