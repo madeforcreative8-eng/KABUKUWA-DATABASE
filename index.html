@@ -2115,6 +2115,27 @@ nav.bm-dialog-rail.sidebar {
 #bm-export-fallback .bm-copy-actions { display:flex; flex-wrap:wrap; gap:8px; }
 #bm-export-copy-status { display:block; margin-top:5px; }
 </style>
+<style id="bm-picker-only-unused-space-fix">
+/* The picker stays clear of the fixed bottom tabs without sacrificing the
+   usable space above it. Only portrait compact individual pickers are affected. */
+@media (max-width:760px) and (orientation:portrait) {
+  #individual-picker.individual-picker.compact-selection-picker {
+    position:fixed;
+    top:calc(env(safe-area-inset-top,0px) + 10px);
+    bottom:calc(var(--mobile-bottom-nav-height,78px) + env(safe-area-inset-bottom,0px) + 10px);
+    left:0;
+    right:0;
+    box-sizing:border-box;
+    height:auto;
+    max-height:none;
+    margin:0 auto;
+  }
+  /* The fixed tabs already own the home-indicator safe area. */
+  #individual-picker.compact-selection-picker .picker-footer {
+    padding-bottom:8px;
+  }
+}
+</style>
 </head>
 <body>
   <a class="skip-link" href="#main">メインへ移動</a>
