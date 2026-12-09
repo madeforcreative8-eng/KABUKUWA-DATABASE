@@ -2097,6 +2097,11 @@ nav.bm-dialog-rail.sidebar {
   dialog:has(> .bottom-tab-nav.bm-dialog-tabs):not(.bm-status-dialog):not(.bm-photo-dialog) {
     max-height:calc(100dvh - 2 * (var(--mobile-bottom-nav-height,62px) + env(safe-area-inset-bottom,0px) + 8px));
   }
+  /* The picker has a higher-specificity max-height rule above.  Its paging
+     controls and Back button must remain wholly above the persistent tab bar. */
+  #individual-picker.individual-picker {
+    max-height:calc(100dvh - 2 * (var(--mobile-bottom-nav-height,78px) + env(safe-area-inset-bottom,0px) + 12px));
+  }
 }
 
 .sidebar .side-nav [data-view="condition"] {border-top:1px solid #486957;}
