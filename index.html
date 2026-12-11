@@ -2539,14 +2539,15 @@ nav.bm-dialog-rail.sidebar {
     if (!hasRecord(winnerId) || !hasRecord(loserId)) fail(label + 'に、登録されていない個体が含まれています。');
     if (!METHODS.includes(match.method)) fail('勝ち方は指定の5種類から選んでください。');
     if (!calendarDate(match.date)) fail('対戦日を実在する日付（YYYY-MM-DD）で指定してください。');
-    // Capture the strength used for this match, without adding any visible fields to match screens.
-    // Historic backups predate this feature: use the strength at their first import/open.
+    // A missing or null snapshot means that strength has never been recorded for
+    // this match.  Use the first known strength (if any), never an invented 5.
+    // Once a numeric strength is stored, it remains fixed when database values change.
     const effectiveStrength = (key, personId) => {
       if (own(match, key) && match[key] !== undefined && match[key] !== null) {
         return numeric(match[key], label + 'の対戦時の強さ', 1, 10, 0);
       }
       const existing = records instanceof Map ? records.get(personId) : Array.isArray(records) ? records.find(record => record.id === personId) : null;
-      return Number.isInteger(existing?.strength) && existing.strength >= 1 && existing.strength <= 10 ? existing.strength : 5;
+      return Number.isInteger(existing?.strength) && existing.strength >= 1 && existing.strength <= 10 ? existing.strength : null;
     };
     return {
       id: id(match.id, label + 'のID'), winnerId, loserId,
@@ -2727,7 +2728,7 @@ nav.bm-dialog-rail.sidebar {
       size: pick('size'), weight: pick('weight'), notes: pick('notes'),
       notes2: previous ? previous.notes2 : '', photo: null,
       status: previous ? previous.status : '現役',
-      strength: previous ? previous.strength : null,
+      strength: pick('strength'),
       ratings: previous ? [...previous.ratings] : [5, 5, 5], demo: false,
       createdAt: previous ? previous.createdAt : time, updatedAt: time
     }, 0);
@@ -2755,12 +2756,12 @@ nav.bm-dialog-rail.sidebar {
     const time = nowValue(now);
     const previous = existingId ? state.matches.find(match => match.id === existingId) : null;
     if (existingId && !previous) fail('編集する対戦記録が見つかりません。');
-    // Editing notes/date keeps the original strength snapshot. Changing an opponent
-    // captures the new participant's present strength instead.
+    // Edits preserve existing recorded strength. A previously undecided side is
+    // backfilled only when its strength is first available; otherwise stays null.
     const matchStrength = (personId, side) => {
       if (previous && previous[side + 'Id'] === personId && Number.isInteger(previous[side + 'StrengthAtMatch'])) return previous[side + 'StrengthAtMatch'];
       const current = state.records.find(record => record.id === personId)?.strength;
-      return Number.isInteger(current) && current >= 1 && current <= 10 ? current : 5;
+      return Number.isInteger(current) && current >= 1 && current <= 10 ? current : null;
     };
     return normalizeMatch({
       id: previous ? previous.id : newMatchId(), winnerId: input.winnerId, loserId: input.loserId,
@@ -2769,6 +2770,29 @@ nav.bm-dialog-rail.sidebar {
       winnerStrengthAtMatch: matchStrength(input.winnerId, 'winner'),
       loserStrengthAtMatch: matchStrength(input.loserId, 'loser')
     }, state.records);
+  }
+
+  function freezeFirstKnownMatchStrengths(state) {
+    // Resolve a pending side exactly once, when a real strength is available.
+    // This allows older, unscored matches to become eligible for BOTH participants.
+    // Existing numeric snapshots, including legacy values, are never overwritten.
+    const known = new Map(state.records.filter(record =>
+      Number.isInteger(record.strength) && record.strength >= 1 && record.strength <= 10
+    ).map(record => [record.id, record.strength]));
+    let touched = false;
+    const matches = state.matches.map(match => {
+      let updated = match;
+      for (const side of ['winner', 'loser']) {
+        const key = side + 'StrengthAtMatch';
+        if ((match[key] === null || match[key] === undefined) && known.has(match[side + 'Id'])) {
+          if (updated === match) updated = { ...match };
+          updated[key] = known.get(match[side + 'Id']);
+          touched = true;
+        }
+      }
+      return updated;
+    });
+    return touched ? { ...state, matches } : state;
   }
 
   function upsertMatch(state, value) {
@@ -2956,7 +2980,7 @@ nav.bm-dialog-rail.sidebar {
     return { version: 3, trainerName: state.trainerName, records: state.records.filter(record => record.external !== true).map(cloneRecord), exportedAt: new Date().toISOString() };
   }
 
-  return Object.freeze({ METHODS, emptyState, parseImport, mergeImport, makeExternalRecord, upsertExternalRecord, makeMatch, upsertMatch, deleteMatch, deleteIndividual, stats, pairStats, methodBreakdown, queryIndividuals, exportBackup, exportIndividuals, isValidDate: calendarDate });
+  return Object.freeze({ METHODS, emptyState, parseImport, mergeImport, freezeFirstKnownMatchStrengths, makeExternalRecord, upsertExternalRecord, makeMatch, upsertMatch, deleteMatch, deleteIndividual, stats, pairStats, methodBreakdown, queryIndividuals, exportBackup, exportIndividuals, isValidDate: calendarDate });
 });
 </script>
   <script>/* BeatMate persistence. One snapshot, optimistic revisions and no silent write fallback. */
@@ -3619,18 +3643,25 @@ nav.bm-dialog-rail.sidebar {
   const rankingSorts=[['wins','勝利数'],['rate','勝率'],['total','試合数']];
   const rankingPanelSorts=[...rankingSorts,['matchRating','レート']];
   const rankingPeriods=[['all','すべての期間'],['30','直近30日'],['month','今月'],['year','今年']];
-  // Private ranking calculation. 1000 initial points; 4..28 points per match.
-  // Historical games are processed in date order, breaking same-day ties by creation time.
+  // Private ranking-only model. Gap 5 corresponds to an 80% win probability.
+  // A match with either strength unknown affects NEITHER participant's rating.
+  // All eligible matches are replayed in historic order; rating values are not duplicated in backups.
   function matchRatingSummaries(){
-    const table=new Map(state.records.map(r=>[r.id,{points:1000,games:0}]));
-    const scoreStrength=(value,fallback)=>Number.isInteger(value)&&value>=1&&value<=10?value:(Number.isInteger(fallback)&&fallback>=1&&fallback<=10?fallback:5);
+    const table=new Map(state.records.map(r=>[r.id,{points:1000,games:0,pendingGames:0}]));
+    const validStrength=value=>Number.isInteger(value)&&value>=1&&value<=10;
     const chronological=[...state.matches].sort((a,b)=>a.date.localeCompare(b.date)||a.createdAt-b.createdAt||a.id.localeCompare(b.id));
     for(const match of chronological){
       const winner=table.get(match.winnerId),loser=table.get(match.loserId);
       if(!winner||!loser)continue;
-      const winnerPower=scoreStrength(match.winnerStrengthAtMatch,recordMap.get(match.winnerId)?.strength);
-      const loserPower=scoreStrength(match.loserStrengthAtMatch,recordMap.get(match.loserId)?.strength);
-      const points=Math.max(4,Math.min(28,16+3*(loserPower-winnerPower)));
+      const winnerPower=match.winnerStrengthAtMatch;
+      const loserPower=match.loserStrengthAtMatch;
+      if(!validStrength(winnerPower)||!validStrength(loserPower)){
+        winner.pendingGames++;loser.pendingGames++;
+        continue;
+      }
+      const gap=Math.max(-5,Math.min(5,winnerPower-loserPower));
+      const expectedWin=1/(1+Math.pow(4,-gap/5));
+      const points=32*(1-expectedWin);
       winner.points+=points;
       loser.points-=points;
       winner.games++;
@@ -3650,7 +3681,7 @@ nav.bm-dialog-rail.sidebar {
         ||b.s.wins-a.s.wins||b.s.total-a.s.total||label(a.r).localeCompare(label(b.r),'ja')||a.r.id.localeCompare(b.r.id));
       let place=1;
       const ranked=decided.map((entry,index)=>{
-        if(index>0&&entry.matchRating.points!==decided[index-1].matchRating.points)place=index+1;
+        if(index>0&&Math.round(entry.matchRating.points)!==Math.round(decided[index-1].matchRating.points))place=index+1;
         return {...entry,rank:place};
       });
       pending.sort((a,b)=>b.s.total-a.s.total||b.s.wins-a.s.wins||label(a.r).localeCompare(label(b.r),'ja')||a.r.id.localeCompare(b.r.id));
@@ -3693,12 +3724,13 @@ nav.bm-dialog-rail.sidebar {
     return `${intro}<div class="ranking-meta"><span>${metaText}</span><span>${ui.rankingOrder==='asc'?'下位から表示 · ':''}同点は同順位</span></div>${bmPaged('ranking',entries,[ui.rankingSort,ui.rankingOrder,ui.rankingPeriod,ui.rankingSpecies,ui.rankingStatus],visible=>visible.length?`<div class="ranking-list">${visible.map(({r,s,rank,matchRating})=>{
       const rate=Number(s.winRate.toFixed(1));
       const waiting=isRating && rank===null;
-      const metric=isRating?(waiting?'未算定':nf(matchRating.points)):ui.rankingSort==='rate'?rate+'%':ui.rankingSort==='total'?nf(s.total)+'試合':nf(s.wins)+'勝';
+      const metric=isRating?(waiting?'未算定':nf(Math.round(matchRating.points))):ui.rankingSort==='rate'?rate+'%':ui.rankingSort==='total'?nf(s.total)+'試合':nf(s.wins)+'勝';
       const placeMarkup=waiting?'<span class="ranking-place ranking-unrated-place">—</span>':`<span class="ranking-place place-${Math.min(rank,4)}">${nf(rank)}<small>位</small></span>`;
-      const infoLabel=isRating?(waiting?`、${s.total}/5戦で未算定`:`、${matchRating.points}ポイント`):'';
-      const finalLine=waiting?`${s.total} / 5戦 · あと${5-s.total}戦`:`${nf(s.total)}試合 · ${rate}%`;
+      const unknown=isRating&&matchRating.pendingGames>0;
+      const infoLabel=isRating?(waiting?`、計算対象${matchRating.games}/5戦で未算定`:`、${Math.round(matchRating.points)}ポイント`):'';
+      const finalLine=waiting?(unknown?`計算対象 ${matchRating.games} / 5戦 · 強さ未設定の試合 ${matchRating.pendingGames}件`:`計算対象 ${matchRating.games} / 5戦 · あと${5-matchRating.games}戦`):`${nf(s.total)}試合 · ${rate}%`;
       return `<button type="button" class="ranking-row ${waiting?'ranking-awaiting':''}" data-action="profile" data-id="${esc(r.id)}" aria-label="${esc((rank===null?'順位未算定':rank+'位')+' '+label(r)+infoLabel+'、'+s.wins+'勝 '+s.losses+'敗、勝率 '+rate+'%。詳細戦績を見る')}">${placeMarkup}${avatar(r)}<span class="ranking-person"><strong>${esc(label(r))}</strong><small>${esc(r.species)}</small></span><span class="ranking-score"><strong>${metric}</strong><small><b class="win-mark">${nf(s.wins)}勝</b> <b class="lose-mark">${nf(s.losses)}敗</b></small><small>${finalLine}</small></span></button>`;
-    }).join('')}</div>`:`<div class="no-records ranking-empty">${state.matches.length?'条件に合う対戦済みの個体がいません。':'対戦を記録するとランキングが表示されます。'}</div>`)}<p class="chart-foot">${isRating?'5戦以上の個体のみ順位が付きます。1〜4戦は未算定で下部に表示。外部個体も含みます。':'未対戦の個体は対象外。外部個体も含みます。'}</p>`;
+    }).join('')}</div>`:`<div class="no-records ranking-empty">${state.matches.length?'条件に合う対戦済みの個体がいません。':'対戦を記録するとランキングが表示されます。'}</div>`)}<p class="chart-foot">${isRating?'両者の強さが確定した試合が5戦以上で順位を表示。強さ未設定を含む試合は双方とも計算を保留します。外部個体も含みます。':'未対戦の個体は対象外。外部個体も含みます。'}</p>`;
   }
   function renderOutcomeBreakdowns(individualId,matches,scope='all'){
     const breakdown=C.methodBreakdown(state,individualId,matches);
@@ -3979,7 +4011,7 @@ nav.bm-dialog-rail.sidebar {
   function renderExternalForm(){
     const r=picker.editingId?recordMap.get(picker.editingId):null;
     const species=[...new Set(state.records.map(item=>item.species))].sort((a,b)=>a.localeCompare(b,'ja'));
-    $('individual-picker').innerHTML=`<div class="picker-header"><div><p class="eyebrow">BEATMATE · 戦績チェッカー専用</p><h2 id="picker-title" tabindex="-1">${r?'外部個体を編集':'外部トレーナーの個体を追加'}</h2><p>このアプリの個体一覧・対戦記録に登録します。</p></div><button class="icon-button" type="button" data-action="close-picker" aria-label="外部個体の入力を閉じる">${icon('close')}</button></div><form id="external-record-form" class="external-record-form" novalidate><div class="external-form-body"><div class="external-form-preview"><span id="external-photo-preview">${avatar({external:true,trainerName:r?.trainerName||''},'large')}</span><p>画像欄にはこの表示が入ります。<br>写真の設定はありません。</p></div><div class="external-fields"><div class="field"><label for="external-name">個体名 <span>（必須）</span></label><input id="external-name" class="control" type="text" maxlength="100" value="${esc(r?.name||'')}" placeholder="例：ライバル1号" required autocomplete="off"></div><div class="field"><label for="external-species">種類 <span>（必須）</span></label><input id="external-species" class="control" type="text" maxlength="100" list="external-species-options" value="${esc(r?.species||'')}" placeholder="例：スマトラオオヒラタクワガタ" required autocomplete="off"><datalist id="external-species-options">${species.map(value=>`<option value="${esc(value)}"></option>`).join('')}</datalist></div><div class="field external-full-width"><label for="external-trainer">トレーナー名 <span>（任意）</span></label><input id="external-trainer" class="control" type="text" maxlength="100" value="${esc(r?.trainerName||'')}" placeholder="相手のトレーナー名" autocomplete="off"></div><div class="field"><label for="external-size">体長（mm）<span>（任意）</span></label><input id="external-size" class="control" type="number" inputmode="decimal" min="0.1" max="999.9" step="0.1" value="${r?.size??''}" placeholder="例：75.0"></div><div class="field"><label for="external-weight">体重（g）<span>（任意）</span></label><input id="external-weight" class="control" type="number" inputmode="decimal" min="0" max="999.99" step="0.01" value="${r?.weight??''}" placeholder="例：7.5"></div><div class="field external-full-width"><label for="external-notes">メモ <span>（任意）</span></label><textarea id="external-notes" class="control" rows="2" maxlength="3000" placeholder="特徴や対戦時の情報など">${esc(r?.notes||'')}</textarea></div></div><p class="external-form-hint">外部個体は元アプリには追加されません。<br>別端末へ引き継ぐときは「戦績バックアップ」を使えます。</p><p id="external-record-error" class="form-error" role="alert"></p></div><div class="picker-footer"><button class="btn" type="button" data-action="back-external-record">${r?'キャンセル':'個体選択へ戻る'}</button><button id="save-external-record" class="btn primary" type="submit">${r?'変更を保存':'追加して選択'}</button></div></form>`;
+    $('individual-picker').innerHTML=`<div class="picker-header"><div><p class="eyebrow">BEATMATE · 戦績チェッカー専用</p><h2 id="picker-title" tabindex="-1">${r?'外部個体を編集':'外部トレーナーの個体を追加'}</h2><p>このアプリの個体一覧・対戦記録に登録します。</p></div><button class="icon-button" type="button" data-action="close-picker" aria-label="外部個体の入力を閉じる">${icon('close')}</button></div><form id="external-record-form" class="external-record-form" novalidate><div class="external-form-body"><div class="external-form-preview"><span id="external-photo-preview">${avatar({external:true,trainerName:r?.trainerName||''},'large')}</span><p>画像欄にはこの表示が入ります。<br>写真の設定はありません。</p></div><div class="external-fields"><div class="field"><label for="external-name">個体名 <span>（必須）</span></label><input id="external-name" class="control" type="text" maxlength="100" value="${esc(r?.name||'')}" placeholder="例：ライバル1号" required autocomplete="off"></div><div class="field"><label for="external-species">種類 <span>（必須）</span></label><input id="external-species" class="control" type="text" maxlength="100" list="external-species-options" value="${esc(r?.species||'')}" placeholder="例：スマトラオオヒラタクワガタ" required autocomplete="off"><datalist id="external-species-options">${species.map(value=>`<option value="${esc(value)}"></option>`).join('')}</datalist></div><div class="field external-full-width"><label for="external-trainer">トレーナー名 <span>（任意）</span></label><input id="external-trainer" class="control" type="text" maxlength="100" value="${esc(r?.trainerName||'')}" placeholder="相手のトレーナー名" autocomplete="off"></div><div class="field"><label for="external-size">体長（mm）<span>（任意）</span></label><input id="external-size" class="control" type="number" inputmode="decimal" min="0.1" max="999.9" step="0.1" value="${r?.size??''}" placeholder="例：75.0"></div><div class="field"><label for="external-weight">体重（g）<span>（任意）</span></label><input id="external-weight" class="control" type="number" inputmode="decimal" min="0" max="999.99" step="0.01" value="${r?.weight??''}" placeholder="例：7.5"></div><div class="field"><label for="external-strength">総合的な強さ（1〜10）<span>（任意）</span></label><input id="external-strength" class="control" type="number" inputmode="numeric" min="1" max="10" step="1" value="${r?.strength??''}" placeholder="未設定"></div><div class="field external-full-width"><label for="external-notes">メモ <span>（任意）</span></label><textarea id="external-notes" class="control" rows="2" maxlength="3000" placeholder="特徴や対戦時の情報など">${esc(r?.notes||'')}</textarea></div></div><p class="external-form-hint">外部個体は元アプリには追加されません。<br>別端末へ引き継ぐときは「戦績バックアップ」を使えます。</p><p id="external-record-error" class="form-error" role="alert"></p></div><div class="picker-footer"><button class="btn" type="button" data-action="back-external-record">${r?'キャンセル':'個体選択へ戻る'}</button><button id="save-external-record" class="btn primary" type="submit">${r?'変更を保存':'追加して選択'}</button></div></form>`;
     $('picker-title').focus({preventScroll:true});
   }
   function updateExternalPhotoPreview(){
@@ -3990,7 +4022,7 @@ nav.bm-dialog-rail.sidebar {
     const session=picker,form=event.target;if(!form.reportValidity())return;
     $('external-record-error').textContent='';
     let record;
-    try{record=C.makeExternalRecord(state,{name:$('external-name').value,species:$('external-species').value,trainerName:$('external-trainer').value,size:$('external-size').value,weight:$('external-weight').value,notes:$('external-notes').value},session.editingId||undefined);}
+    try{record=C.makeExternalRecord(state,{name:$('external-name').value,species:$('external-species').value,trainerName:$('external-trainer').value,size:$('external-size').value,weight:$('external-weight').value,strength:$('external-strength').value,notes:$('external-notes').value},session.editingId||undefined);}
     catch(error){$('external-record-error').textContent=error.message;return;}
     externalSaving=true;$('individual-picker').querySelectorAll('button,input,select,textarea').forEach(el=>el.disabled=true);
     try{
@@ -4088,42 +4120,51 @@ nav.bm-dialog-rail.sidebar {
       <div class="dialog-body rating-guide-content">
         <section class="rating-guide-rule">
           <h3>どんな指標？</h3>
-          <p>勝敗と対戦相手の「総合的な強さ（1〜10）」を組み合わせて計算します。強い相手に勝つと加点が大きく、弱い相手に負けると減点が大きくなります。</p>
-          <p><strong>全個体が1000点からスタート。</strong>勝者が得た点数と同じ点数を敗者から引きます。</p>
+          <p>勝敗に加え、試合時点の両者の「総合的な強さ（1〜10）」から予想勝率を計算します。強い相手に勝った場合ほど加点が大きく、格下に負けた場合ほど減点が大きくなります。</p>
+          <p><strong>初期値は全個体1000点。</strong>勝者が得た点数と同じ点数を敗者から引きます。</p>
         </section>
         <section>
           <h3>1試合ごとの計算式</h3>
-          <div class="rating-guide-formula">変動点 = 16 ＋ 3 ×（敗者の強さ − 勝者の強さ）</div>
-          <p>計算結果が4未満なら4点、28を超えたら28点に調整します。</p>
+          <div class="rating-guide-formula">強さの差 = 勝者の強さ − 敗者の強さ（−5〜＋5に制限）</div>
+          <div class="rating-guide-formula">勝者の予想勝率 = 1 ÷（1 ＋ 4<sup>−強さの差 ÷ 5</sup>）</div>
+          <div class="rating-guide-formula">変動点 = 32 ×（1 − 勝者の予想勝率）</div>
           <div class="rating-guide-formula">勝者：レート ＋ 変動点<br>敗者：レート − 変動点</div>
-          <p class="rating-guide-secondary">強さが同じ個体同士なら、勝者は＋16点、敗者は−16点です。</p>
+          <p>強さが同じなら50%・16点、5離れると格上80%・格下20%を想定します。差が5以上は同じ扱いで、格上の順当勝ちは＋6.40点、格下の番狂わせは＋25.60点です。</p>
+          <p class="rating-guide-secondary">小数点以下も計算に保持し、ランキング画面では整数に丸めて表示します。</p>
         </section>
         <section>
-          <h3>変動例：自分の強さが5の場合</h3>
+          <h3>強さの差と点数変動</h3>
           <div class="rating-guide-table-wrap"><table class="rating-guide-table">
-            <thead><tr><th scope="col">相手の強さ</th><th scope="col">勝ったとき</th><th scope="col">負けたとき</th></tr></thead>
+            <thead><tr><th scope="col">強さの差</th><th scope="col">格上の想定勝率</th><th scope="col">格上勝利</th><th scope="col">格下勝利</th></tr></thead>
             <tbody>
-              <tr><td>10（格上）</td><td class="rating-guide-positive">＋28</td><td class="rating-guide-negative">−4</td></tr>
-              <tr><td>8（格上）</td><td class="rating-guide-positive">＋25</td><td class="rating-guide-negative">−7</td></tr>
-              <tr><td>5（互角）</td><td class="rating-guide-positive">＋16</td><td class="rating-guide-negative">−16</td></tr>
-              <tr><td>2（格下）</td><td class="rating-guide-positive">＋7</td><td class="rating-guide-negative">−25</td></tr>
-              <tr><td>1（格下）</td><td class="rating-guide-positive">＋4</td><td class="rating-guide-negative">−28</td></tr>
+              <tr><td>0</td><td>50.0%</td><td>＋16.00</td><td>＋16.00</td></tr>
+              <tr><td>1</td><td>56.9%</td><td>＋13.80</td><td>＋18.20</td></tr>
+              <tr><td>2</td><td>63.5%</td><td>＋11.67</td><td>＋20.33</td></tr>
+              <tr><td>3</td><td>69.7%</td><td>＋9.70</td><td>＋22.30</td></tr>
+              <tr><td>4</td><td>75.2%</td><td>＋7.94</td><td>＋24.06</td></tr>
+              <tr><td>5以上</td><td>80.0%</td><td>＋6.40</td><td>＋25.60</td></tr>
             </tbody></table></div>
-          <p class="rating-guide-secondary">例：強さ5の個体が強さ10の個体に勝利した場合、1000点 → 1028点です。</p>
+          <p class="rating-guide-secondary">負けた側は同じ数値が減点されます。例：強さ9が強さ6に敗北すると、強さ9は−22.30点、強さ6は＋22.30点です。</p>
         </section>
         <section>
-          <h3>5戦目から公開</h3>
-          <p>1〜4戦目は内部で計算しますが、数値と順位は<strong>「未算定」</strong>です。5戦目が終わると、それまでの5試合をさかのぼって合計した点数を表示します。6戦目以降も継続して加算・減算します。</p>
+          <h3>強さ未設定の試合</h3>
+          <p>どちらか一方でも強さが未設定なら、<strong>その試合は勝者・敗者どちらのレートにも計算しません。</strong>1〜4戦目だけでなく、5試合以上記録されていても同様です。</p>
+          <p>強さを初めて設定したときは、未設定だった過去の試合にもその強さを反映し、記録時の強さとして固定します。その後に強さを変更しても、すでに数値が確定した試合はさかのぼって変わりません。</p>
+          <p class="rating-guide-secondary">旧版で未設定を自動的に5として記録した試合は、実際の強さ5との区別ができないため、保存済みの数値を維持します。</p>
         </section>
         <section>
-          <h3>集計・更新のルール</h3>
+          <h3>5試合目から公開</h3>
+          <p><strong>両者の強さが確定した試合を5試合以上</strong>計算できるようになったらレートを表示します。計算できない試合は5試合の条件に数えません。計算対象の最初の4試合も内部で集計し、5試合目でまとめて表示します。</p>
+        </section>
+        <section>
+          <h3>集計・更新・バックアップ</h3>
           <ul class="rating-guide-list">
-            <li>対象は<strong>全期間の試合</strong>です。期間を指定して計算することはできません。</li>
-            <li>過去の記録も計算し、試合を編集・削除したときは記録から再計算します。</li>
-            <li>原則として対戦記録時の強さを使用します。記録時の強さが残っていない古い試合には現在登録されている強さを使用します。</li>
-            <li>強さが未設定・不明な場合は<strong>5</strong>として計算します。</li>
-            <li>5戦以上の個体を点数順に表示し、同点は同順位です。5戦未満の個体は順位を付けず、最後に「未算定」と表示します。</li>
-            <li>種類・状態の絞り込みはランキングの表示対象だけを変えます。計算はすべての対戦記録を使います。</li>
+            <li>対象は<strong>全期間の試合</strong>です。集計期間を指定することはできません。</li>
+            <li>試合の編集・削除や、未設定だった強さの初回登録後は、対象となる試合から再計算します。</li>
+            <li>対戦記録に保存した当時の強さを使用します。保存済みの数値をデータベースの現在の強さで上書きしません。</li>
+            <li>レート値そのものは保存せず、バックアップ内の個体情報・対戦時の強さ・戦績から再計算します。</li>
+            <li>強さ未設定の試合が残っている個体や、計算対象が5戦に達しない個体は「未算定」と表示します。</li>
+            <li>種類・状態の絞り込みはランキングの表示対象だけを変え、計算は全試合から行います。</li>
           </ul>
         </section>
       </div>
@@ -4582,8 +4623,9 @@ nav.bm-dialog-rail.sidebar {
     }catch(error){console.warn('共通写真への移行を保留しました。既存の保存データを維持します。',error);if(error.code==='CONFLICT'){externalChange=true;render(true);}}
     finally{busy=false;scheduleDatabaseReconciliation();}
   }
-  function hydrate(saved){const parsed=C.parseImport(saved);if(parsed.kind!=='backup')throw new Error('保存データの形式が不正です。');return {schema:'beatmate-battle-checker',schemaVersion:parsed.schemaVersion,trainerName:parsed.trainerName,records:parsed.records,matches:parsed.matches,deletedRecordIds:parsed.deletedRecordIds,source:parsed.source,updatedAt:parsed.updatedAt};}
+  function hydrate(saved){const parsed=C.parseImport(saved);if(parsed.kind!=='backup')throw new Error('保存データの形式が不正です。');return C.freezeFirstKnownMatchStrengths({schema:'beatmate-battle-checker',schemaVersion:parsed.schemaVersion,trainerName:parsed.trainerName,records:parsed.records,matches:parsed.matches,deletedRecordIds:parsed.deletedRecordIds,source:parsed.source,updatedAt:parsed.updatedAt});}
   async function commit(next,{recover=false}={}){
+    next=C.freezeFirstKnownMatchStrengths(next);
     if(busy)return false;if(storageReadFailed&&!recover){toast('保存データを読み取れません。復旧前のデータを保存し、正常な戦績バックアップを読み込んで復元してください。');return false;}
     busy=true;document.querySelectorAll('#save-match,#confirm-import,[data-action="confirm-delete"],[data-action="confirm-delete-individual"]').forEach(el=>el.disabled=true);
     try{const backup=storedBattleBackup(next);const receipt=await repo.write(backup,revision);revision=receipt.revision;rememberStoredPhotos(backup);saveError='';unsaved=false;storageReadFailed=false;failedStoredState=null;externalChange=false;state=next;rebuild();noteBackupChange();channel?.postMessage({revision});return true;}
@@ -5463,7 +5505,7 @@ nav.bm-dialog-rail.sidebar {
   function unifiedBundle(database,battle,conditionPart){
     database=databaseWithoutDeleted(database,battle);
     const checkedDb=C.parseImport(database);
-    const verified=reconcileBattleWithDatabase(battle,database,checkedDb);
+    const verified=C.freezeFirstKnownMatchStrengths(reconcileBattleWithDatabase(battle,database,checkedDb));
     const battleBackup=C.exportBackup(verified);
     const photos=new Map(checkedDb.records.map(r=>[r.id,r.photo]));
     const compact=compactPhotos(battleBackup,photos);
@@ -5619,7 +5661,7 @@ nav.bm-dialog-rail.sidebar {
     const deleted=new Set(next.deletedRecordIds||[]);
     const database={version:3,trainerName:db.trainerName||next.trainerName||'',
       records:db.records.filter(r=>!deleted.has(r.id)).map(r=>({...r}))};
-    next=reconcileBattleWithDatabase(next,database);
+    next=C.freezeFirstKnownMatchStrengths(reconcileBattleWithDatabase(next,database));
     // Fully verify the battle snapshot and its referenced individual IDs before any write.
     C.parseImport(C.exportBackup(next));
     return {database,battle:next,condition:chosen.condition?.part||createEmptyConditionPart(),filename:chosen.database.filename};
